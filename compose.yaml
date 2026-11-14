@@ -42,6 +42,7 @@ services:
       LLM_API_KEY_FILE: /run/secrets/llm_api_key
       LLM_MODEL: ${LLM_MODEL:-Qwen/Qwen3.8-27B}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.commandcode.ai/provider/v1}
+      LLM_BACKEND: ${LLM_BACKEND:-openai}
       EMBEDDING_THREADS: "2"
       IMPORT_DIR: /app/data/imports
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}

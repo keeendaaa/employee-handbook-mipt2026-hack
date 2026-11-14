@@ -162,7 +162,7 @@ export async function ask(
   try {
     response = await checked(
       await fetch("/api/query/stream", {
-        ...jsonBody({ question, mode: "ask", limit: 10 }),
+        ...jsonBody({ question, mode: "ask", limit: 10, stream_detail: "compact" }),
         signal,
       }),
     );

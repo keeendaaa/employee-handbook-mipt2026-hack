@@ -3,6 +3,7 @@ import asyncio
 import json
 from queue import Empty, Full, Queue
 import threading
+import time
 
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
@@ -56,6 +57,7 @@ def retrieval_trace(retrieved, knowledge_map, *, include_context=True):
 
 
 def stream_response(run):
+    started = time.monotonic()
     queue = Queue(maxsize=96)
     stopped = threading.Event()
     sentinel = object()
@@ -63,7 +65,7 @@ def stream_response(run):
     def emit(event):
         while not stopped.is_set():
             try:
-                queue.put(event, timeout=.2)
+                queue.put({**event, "elapsed_ms": round((time.monotonic()-started)*1000, 2)}, timeout=.2)
                 return
             except Full:
                 continue

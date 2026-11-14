@@ -48,6 +48,7 @@ class MailQuery(BaseModel):
 
 class LiveQuery(Query):
     mode: Literal['ask', 'search'] = 'ask'
+    stream_detail: Literal['full', 'compact'] = 'full'
 
 
 def create_app(*, service=None, generator=None, import_repository=None, import_directory=None,
@@ -67,7 +68,8 @@ def create_app(*, service=None, generator=None, import_repository=None, import_d
             key_path = os.environ.get("LLM_API_KEY_FILE")
             key = Path(key_path).read_text().strip() if key_path else os.environ.get("LLM_API_KEY", "")
             app.state.generator = Generator(key, model=os.environ.get("LLM_MODEL", "Qwen/Qwen3.8-27B"),
-                base_url=os.environ.get("LLM_BASE_URL", "https://api.commandcode.ai/provider/v1")) if key else None
+                base_url=os.environ.get("LLM_BASE_URL", "https://api.commandcode.ai/provider/v1"),
+                backend=os.environ.get("LLM_BACKEND", "openai")) if key else None
         from .imports.repository import ImportRepository
         app.state.import_repository = import_repository if import_repository is not None else (ImportRepository(app.state.service.store) if service is None else None)
         app.state.import_directory = Path(import_directory or os.environ.get("IMPORT_DIR", "data/imports"))
@@ -186,9 +188,10 @@ def create_app(*, service=None, generator=None, import_repository=None, import_d
         with generation_slot(request) as generator:
             retrieved = retrieve(query, progress)
             if progress is not None:
-                initial_trace = send_retrieval(progress, retrieved)
+                initial_trace = send_retrieval(progress, retrieved,
+                    compact=getattr(query, "stream_detail", "full") == "compact")
                 result = generator.answer(query.question, retrieved, progress=progress)
-                if initial_trace['map_status'] == 'building':
+                if initial_trace is not None and initial_trace['map_status'] == 'building':
                     updated_trace = make_trace(retrieved)
                     if updated_trace['map_status'] == 'ready':
                         progress({'type': 'map_update', 'trace': updated_trace})
@@ -218,7 +221,13 @@ def create_app(*, service=None, generator=None, import_repository=None, import_d
             trace = retrieval_trace(retrieved, None, include_context=include_context)
         return trace
 
-    def send_retrieval(progress, retrieved, *, include_context=True):
+    def send_retrieval(progress, retrieved, *, include_context=True, compact=False):
+        if compact:
+            # The task UI needs progress, not two copies of every source. Exact
+            # cited references are still delivered with the validated answer.
+            progress({'type': 'retrieval', 'corpus_revision': retrieved['corpus_revision'],
+                      'retrieved_count': len(retrieved['results'])})
+            return None
         trace = make_trace(retrieved, include_context=include_context)
         progress({'type': 'retrieval', 'retrieval': retrieved, 'trace': trace})
         return trace
@@ -234,7 +243,8 @@ def create_app(*, service=None, generator=None, import_repository=None, import_d
                 answer_query(query, request, progress=progress)
             else:
                 retrieved = retrieve(query, progress)
-                send_retrieval(progress, retrieved, include_context=False)
+                send_retrieval(progress, retrieved, include_context=False,
+                               compact=query.stream_detail == "compact")
                 progress({'type': 'search_complete', 'retrieval': retrieved})
         return stream_response(run)
 

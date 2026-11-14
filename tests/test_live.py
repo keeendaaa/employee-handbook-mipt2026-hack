@@ -152,3 +152,37 @@ def test_cold_map_enrichment_uses_same_retrieval_and_never_repeats_model(later):
             assert updated['sources'][0]['topic_ids'] == ['topic-0']
         else:
             assert 'map_update' not in types
+
+
+def test_compact_stream_omits_unused_payload_and_map_work_but_keeps_exact_answer():
+    calls = []
+    def snapshot(*args):
+        calls.append(args)
+        raise RuntimeError('Map must not be queried for compact progress')
+    with TestClient(app_for(knowledge_map=SimpleNamespace(snapshot=snapshot))) as client:
+        response = client.post('/api/query/stream', json={'question': 'Когда подать?', 'stream_detail': 'compact'})
+        compact = events(response)
+    with TestClient(app_for()) as client:
+        full_response = client.post('/api/query/stream', json={'question': 'Когда подать?'})
+        full = events(full_response)
+    assert calls == []
+    progress = next(e for e in compact if e['type'] == 'retrieval')
+    assert progress['corpus_revision'] == 'test' and progress['retrieved_count'] == 1
+    assert 'retrieval' not in progress and 'trace' not in progress
+    assert next(e['answer'] for e in compact if e['type'] == 'answer') == next(e['answer'] for e in full if e['type'] == 'answer')
+    assert len(response.content) < len(full_response.content)
+    assert [e['elapsed_ms'] for e in compact] == sorted(e['elapsed_ms'] for e in compact)
+    assert compact[-1]['type'] == 'done'
+
+
+def test_compact_search_still_returns_full_search_results_without_calling_model():
+    with TestClient(app_for(status=401)) as client:
+        frames = events(client.post('/api/query/stream', json={'question': 'Когда подать?', 'mode': 'search', 'stream_detail': 'compact'}))
+    assert next(e for e in frames if e['type'] == 'search_complete')['retrieval']['results']
+    assert not any(e['type'] in ('answer', 'error') for e in frames)
+    assert frames[-1]['type'] == 'done'
+
+
+def test_stream_rejects_invalid_detail_mode():
+    with TestClient(app_for()) as client:
+        assert client.post('/api/query/stream', json={'question': 'Вопрос', 'stream_detail': 'invalid'}).status_code == 422

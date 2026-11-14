@@ -188,3 +188,40 @@ def test_mail_endpoint_classifies_before_retrieval(question):
     else:
         assert response.json()["citations"] == [retrieved["results"][0]["citation"]]
         assert len(calls) == 2
+
+
+def test_evidence_compacts_contained_quotes_without_losing_text_or_inventing_sources():
+    from navigator.generation import evidence
+    doc, _, _ = fixture()
+    small = reference(doc, 0, 0, 12)
+    wide = reference(doc, 0, 0, 35)
+    tail = reference(doc, 0, 38, 50)
+    retrieved = {'results': [{'citation': small, 'context_sources': [{'citation': wide}, {'citation': tail}]}]}
+    result = evidence(retrieved)
+    assert result == [wide, tail]
+    before = {i for r in [small, wide, tail] for i in range(r['start'], r['end'])}
+    after = {i for r in result for i in range(r['start'], r['end'])}
+    assert before == after
+    assert all(r['quote'] == doc['blocks'][0]['text'][r['start']:r['end']] for r in result)
+
+
+def test_evidence_preserves_partial_overlaps_other_versions_and_inconsistent_text():
+    from copy import deepcopy
+    from navigator.generation import evidence
+    doc, _, _ = fixture()
+    first = reference(doc, 0, 0, 20)
+    overlap = reference(doc, 0, 10, 35)
+    other_doc = deepcopy(doc); other_doc['version_id'] = 'c' * 64
+    other = reference(other_doc, 0, 0, 40)
+    inconsistent = reference(doc, 0, 0, 45); inconsistent['quote'] = 'x' * 45
+    refs = [first, overlap, other, inconsistent]
+    assert evidence({'results': [{'citation': r} for r in refs]}) == refs
+
+
+def test_evidence_does_not_replace_a_quote_with_unbudgeted_context():
+    from navigator.generation import evidence
+    doc, _, _ = fixture()
+    small, wide = reference(doc, 0, 0, 12), reference(doc, 0, 0, 50)
+    data = {'results': [{'citation': small, 'context_sources': [{'citation': wide}]}]}
+    budget = len(small['quote']) + len(small['document_name']) + 200
+    assert evidence(data, max_chars=budget) == [small]
